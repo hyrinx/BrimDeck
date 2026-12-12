@@ -11,7 +11,8 @@ namespace BrimDeck;
 
 // Most changes can affect the panel geometry. A setting confined to one page need not
 // resize the layered window or replace the collapsed row and its running animations.
-internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, Clipboard, Notices, AgentStrip, None }
+// PanelOnly: the window's own settings (whether a recording app may capture it), taken by ApplySettings without building the row.
+internal enum DeckRefresh { All, MusicPage, InstrumentalTitle, Clipboard, Notices, AgentStrip, PanelOnly, None }
 
 public partial class App : Application
 {
@@ -453,6 +454,7 @@ public partial class App : Application
         // A panel whose collapsed row changes asks again as it is built (PresentMonitor).
         UpdateMonitorExtras();
         if (refresh == DeckRefresh.All) ApplyToDecks(styles);
+        else if (refresh == DeckRefresh.PanelOnly) foreach (var deck in Decks.ToList()) deck.ApplySettingsKeepingRow();
         else if (refresh != DeckRefresh.None)
             foreach (var deck in Decks.ToList()) deck.RefreshPageSettings(refresh);
         Notices.ApplySettings();

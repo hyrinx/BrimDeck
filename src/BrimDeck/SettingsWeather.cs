@@ -56,7 +56,7 @@ public sealed partial class SettingsWindow
         ShowLocated();
         var useLocation = SwitchRow(Loc.T("使用当前位置", "Use current location"), located, S.Weather.UseLocation, value =>
         {
-            Change(s => { s.Weather.UseLocation = value; if (!value && s.WeatherSelected < 0 && s.WeatherCities.Count > 0) s.WeatherSelected = 0; });
+            Change(s => { s.Weather.UseLocation = value; if (!value && s.WeatherSelected < 0 && s.WeatherCities.Count > 0) s.WeatherSelected = 0; }, DeckRefresh.None);
             Notify();
         });
         var cityRows = new StackPanel();
@@ -192,10 +192,12 @@ public sealed partial class SettingsWindow
 
         // ---- 提醒 ----
         SectionTitle(Loc.T("提醒", "Alerts"));
+        // Whether a warning or a rain alert is sent: neither shows on the collapsed row, so neither builds it again. What the
+        // row does show follows the place and the readings, refreshed by Notify.
         Group(SwitchRow(Loc.T("气象预警", "Weather warnings"), Note(Loc.T("面板上显示的位置发布新的预警时提醒。", "When a new warning is issued for the place the panel shows.")),
-                S.Weather.Warnings, value => { Change(s => s.Weather.Warnings = value); Notify(); }),
+                S.Weather.Warnings, value => { Change(s => s.Weather.Warnings = value, DeckRefresh.None); Notify(); }),
             SwitchRow(Loc.T("降雨提醒", "Rain alerts"), Note(Loc.T("两小时内将要下雨或下雪时提醒一次。", "Once when rain or snow is to start within two hours.")),
-                S.Weather.RainAlerts, value => { Change(s => s.Weather.RainAlerts = value); Notify(); }));
+                S.Weather.RainAlerts, value => { Change(s => s.Weather.RainAlerts = value, DeckRefresh.None); Notify(); }));
 
         // ---- 数据来源 ----
         SectionTitle(Loc.T("数据来源", "Data source"));

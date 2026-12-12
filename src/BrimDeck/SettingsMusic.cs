@@ -310,7 +310,7 @@ public sealed partial class SettingsWindow
                 v => Change(s => s.EqualizerAlways = v), help: Loc.T("在收起形态中打开律动条后生效。始终显示时，没有音乐播放也会显示，读取系统的全部声音。",
                     "Applies once the equalizer is switched on in the collapsed content. When always shown, it also shows while no music plays, reading all system sound.")),
             Toggle(Loc.T("模拟逐字高亮", "Simulate word highlighting"), S.MusicSimulatedKaraoke,
-                v => Change(s => s.MusicSimulatedKaraoke = v),
+                v => Change(s => s.MusicSimulatedKaraoke = v, DeckRefresh.MusicPage),
                 help: Loc.T("歌词没有逐字时间时，估算进度让歌词逐字亮起。可能与演唱不同步，展开和收起时都适用。", "Lights up lyrics without word timings word by word, from an estimate. It may not match the vocals. Applies when expanded and collapsed.")),
             MusicChoice(Loc.T("歌名与歌手顺序", "Title and artist order"), S.MusicCaptionOrder,
                 [(MusicCaptionOrder.TitleArtist, Loc.T("歌名 · 歌手", "Title · Artist")), (MusicCaptionOrder.ArtistTitle, Loc.T("歌手 · 歌名", "Artist · Title"))],
@@ -540,8 +540,8 @@ public sealed partial class SettingsWindow
         string title = Loc.T("始终启用完整控制", "Always enable full control");
         var toggle = new CheckBox { Style = (Style)FindResource("SettingsToggle"), IsChecked = S.AppleMusicFullControl, IsEnabled = S.MusicPage, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(toggle, name + " · " + title);
-        toggle.Checked += (_, _) => Change(s => s.AppleMusicFullControl = true);
-        toggle.Unchecked += (_, _) => Change(s => s.AppleMusicFullControl = false);
+        toggle.Checked += (_, _) => Change(s => s.AppleMusicFullControl = true, DeckRefresh.None);
+        toggle.Unchecked += (_, _) => Change(s => s.AppleMusicFullControl = false, DeckRefresh.None);
         return (toggle, null);
     }
     // Cloudy's row: it is not one of the players the empty page opens, so it has no icon of its own and takes the generic one;
@@ -560,8 +560,8 @@ public sealed partial class SettingsWindow
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 20, 0)
         };
         AutomationProperties.SetName(toggle, "Cloudy · " + Loc.T("完整控制", "Full control"));
-        toggle.Checked += (_, _) => Change(s => s.CloudyFullControl = true);
-        toggle.Unchecked += (_, _) => Change(s => s.CloudyFullControl = false);
+        toggle.Checked += (_, _) => Change(s => s.CloudyFullControl = true, DeckRefresh.None);
+        toggle.Unchecked += (_, _) => Change(s => s.CloudyFullControl = false, DeckRefresh.None);
         Grid.SetColumn(toggle, 2); row.Children.Add(toggle);
         return row;
     }
@@ -702,11 +702,11 @@ public sealed partial class SettingsWindow
                     failure = app.Media is { } media ? await media.EnableKugouFullControlAsync(start: false)
                         : await Task.Run(async () => { await Native.KugouInstall.EnableAsync(false, CancellationToken.None); return (string?)null; });
                     if (failure is not null) Set(false);
-                    else Change(s => s.KugouFullControl = true);
+                    else Change(s => s.KugouFullControl = true, DeckRefresh.None);
                 }
                 else
                 {
-                    Change(s => s.KugouFullControl = false);
+                    Change(s => s.KugouFullControl = false, DeckRefresh.None);
                     await Task.Run(() => Native.KugouInstall.ChangeFileAsync(false, CancellationToken.None));
                 }
             }
@@ -769,11 +769,11 @@ public sealed partial class SettingsWindow
                     failure = app.Media is { } media ? await media.EnableNeteaseFileControlAsync()
                         : await Task.Run(async () => { await Native.NeteaseInstall.EnableAsync(false, CancellationToken.None); return (string?)null; });
                     if (failure is not null) Set(false);
-                    else Change(s => s.NeteaseFullControl = true);
+                    else Change(s => s.NeteaseFullControl = true, DeckRefresh.None);
                 }
                 else
                 {
-                    Change(s => s.NeteaseFullControl = false);
+                    Change(s => s.NeteaseFullControl = false, DeckRefresh.None);
                     if (app.Media is { } media) await media.DisableNeteaseFileControlAsync();
                     else await Task.Run(() => Native.NeteaseInstall.ChangeFileAsync(false, CancellationToken.None));
                 }

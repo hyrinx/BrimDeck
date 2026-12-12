@@ -479,10 +479,14 @@ public partial class MainWindow : Window
     }
 
     public void ApplySettings() => ApplySettings(false);
+    // The window's own settings changed (whether a recording app may capture it): the window takes them and the collapsed row,
+    // which shows none of them, keeps its parts instead of being built again.
+    internal void ApplySettingsKeepingRow() => ApplySettings(false, keepRow: true);
     // animatePage also animates the collapsed shape, which is how a screen-context change (maximized window, full screen)
     // moves between the notch, the capsule and the indicator. pageOnly: only the page changed (ShowPage); the collapsed row does not
-    // depend on the page, so it is not built again.
-    private void ApplySettings(bool animatePage, bool pageOnly = false)
+    // depend on the page, so it is not built again. keepRow: the settings do not reach the row either, but the window itself takes
+    // them (a page switch leaves the window as it is).
+    private void ApplySettings(bool animatePage, bool pageOnly = false, bool keepRow = false)
     {
         // Powering off (exit) holds the panel as it is.
         if (_poweringOff) return;
@@ -549,7 +553,7 @@ public partial class MainWindow : Window
         FrameHeight = _fullFrameHeight;
         Place(bounds, scale);
         UpdateClock();
-        if (!pageOnly || newEdge) RenderCompact();
+        if (!keepRow && (!pageOnly || newEdge)) RenderCompact();
         UpdateLineDot();
         // Hiding and showing again (the tray, a full-screen rule) are immediate. The boot plays only when the panel first
         // appears (Loaded); the power-off only when BrimDeck exits (App.ExitApplication).
