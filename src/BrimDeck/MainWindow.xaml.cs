@@ -303,6 +303,10 @@ public partial class MainWindow : Window
         }
         return _ownArea;
     }
+    // The panel was put somewhere else: the place it had is not the one the rule must answer for any more, or the rule would keep
+    // answering for the edge it was dragged from — a panel dropped on an edge with no window over it would stay the line it became
+    // at the edge it left. Taken again as soon as the panel is laid out in its own style there.
+    private void ForgetOccupiedArea() => _ownArea = null;
     // The island with room for its resize grips beside it (they reach up to about 22 DIP past its ends) while the pointer is near
     // it or a resize runs, in screen physical pixels: what the taskbar mirror shows. Away from the pointer the island alone, so
     // the mirror leaves the taskbar around it to the taskbar.
@@ -464,9 +468,6 @@ public partial class MainWindow : Window
             ApplyMusicSettings();
         }
         TraceSettings();
-        // Made ordinary, at startup too, the panel goes beneath the window in use like a closed one; so does an ordinary panel
-        // whose indicator is no longer called for.
-        if (Topmost != KeepsAbove) { Topmost = KeepsAbove; if (!Topmost && !_expanded) _host.Front(false); }
         ApplySecondClock();
         ApplyScale();
         var (bounds, work, scale) = WindowsHost.MonitorScreen(MonitorHandle) ?? WindowsHost.PrimaryScreen();
@@ -508,10 +509,24 @@ public partial class MainWindow : Window
         UpdateClock();
         if (!pageOnly || newEdge) RenderCompact();
         UpdateLineDot();
-        // Hiding and showing again (the tray, a full-screen rule) are immediate. The boot plays only when the panel first
-        // appears (Loaded); the power-off only when BrimDeck exits (App.ExitApplication).
         // The window's own opacity is no longer animated; a build that faded it may have left it lowered.
         if (Opacity < 1) { BeginAnimation(OpacityProperty, null); Opacity = 1; }
+        ApplyWindowRule(animatePage, wasVisible, newEdge);
+        UpdatePointerTracking();
+        RenderUsage();
+        NoticesLayoutChanged();
+        CheckMoveOvertaken();
+        ReportMoveShape();
+    }
+    // The window rule: whether the panel is above the window in use, hidden or shown. A move holds it off until the drop
+    // is settled (MainWindow.Move.SettleMoveRules): a place the pointer is still passing through cannot decide whether
+    // the panel hides or folds into the indicator.
+    private void ApplyWindowRule(bool animatePage, bool wasVisible, bool newEdge)
+    {
+        if (_moveArmed) return;
+        // Made ordinary, at startup too, the panel goes beneath the window in use like a closed one; so does an ordinary panel
+        // whose indicator is no longer called for.
+        if (Topmost != KeepsAbove) { Topmost = KeepsAbove; if (!Topmost && !_expanded) _host.Front(false); }
         if (IsSuppressed)
         {
             _hover.Stop(); _leave.Stop(); _pointerInside = false;
@@ -537,11 +552,6 @@ public partial class MainWindow : Window
             _edgeCleared = false;
             if ((newEdge || cleared) && wasVisible && !appearing) FadeInOnNewEdge(cleared);
         }
-        UpdatePointerTracking();
-        RenderUsage();
-        NoticesLayoutChanged();
-        CheckMoveOvertaken();
-        ReportMoveShape();
     }
     // Windows keeps a layered window's last picture while it is hidden and puts it on screen the moment the window is shown,
     // before WPF draws again. Hidden straight away, the panel came back showing the frame it was hidden on: after the expand

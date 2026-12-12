@@ -22,6 +22,9 @@ namespace BrimDeck;
 public partial class MainWindow
 {
     private bool _moveArmed, _movePressed;
+    // The surface left the island in this move (StartMoveOverlay): there is a drop site to settle the rule for. Set
+    // because the two marks of a lifted surface, _moveOverlay and _dockOverride, are cleared before the settle runs.
+    private bool _moveLifted;
     private CompactStyle _moveStyle;
     private Point _movePress;
     private long _moveAway;
@@ -147,6 +150,7 @@ public partial class MainWindow
     {
         RestoreFullWindowSize();
         _moveArmed = true; _movePressed = false; _moveAway = 0; _moveStyle = EffectiveStyle;
+        _moveLifted = false;
         // A notice that shows on the island leaves it and waits for the move to end (HoldsNotices), as one that arrives meanwhile does.
         if (_noticeWindow?.Item is { } shown) { _noticeWindow.HandOver(); ShowAfterBoot(shown); }
         else if (NoticeCovering) _noticeWindow?.Abort();
@@ -168,6 +172,21 @@ public partial class MainWindow
         _grips.Cursor = null;
         _dragHold = true; _cursorInCompact = false;
         UpdateGrips();
+        SettleMoveRules();
+    }
+
+    // The drop site decides the rule. The place the Occupied rule answers for is forgotten first, so the detection that follows
+    // reads it from where the panel was just dropped rather than from the edge it was dragged from; laying it out there is what
+    // takes that place again.
+    private void SettleMoveRules()
+    {
+        if (!_moveLifted) return;
+        _moveLifted = false;
+        if (_poweringOff || _retiring || _app.Exiting) return;
+        ForgetOccupiedArea();
+        ApplySettings();
+        _context = _host.DetectNow();
+        ApplySettings();
     }
 
     // Leaves move mode at once, the surface back where it was if it was being dragged.
@@ -177,13 +196,14 @@ public partial class MainWindow
         _moveOverlay = null;
         // A panel being hidden keeps its island cleared (HideBlank); showing it again brings the island back.
         if (overlay is not null) { overlay.Close(); if (IsVisible && !IsSuppressed) SetImmediate(HoverZone, OpacityProperty, 1d); }
-        EndMoveMode();
-        // The island goes back to the edge it was on.
+        // Back on its own edge before the settle, so the rule answers for that place, not for where it was dragged to.
         if (_dockOverride is not null) { _dockOverride = null; if (overlay is not null) ApplySettings(); }
+        EndMoveMode();
     }
 
-    // The panel opened, hid, turned into another form or became a preview: move mode gives way.
-    private bool MoveOvertaken => _expanded || _preview || ClickThrough || IsSuppressed || !IsVisible || _poweringOff || EffectiveStyle != _moveStyle;
+    // The panel opened, turned into its preview, lost the pointer or is going off: move mode gives way. The window
+    // rule is not among these — a move holds it off, so it cannot restyle or hide the surface mid-drag.
+    private bool MoveOvertaken => _expanded || _preview || !IsVisible || _poweringOff;
     private void CheckMoveOvertaken() { if (_moveArmed && MoveOvertaken) CancelMove(); }
 
     // The outline the highlight follows: the island's own at rest.
@@ -284,6 +304,7 @@ public partial class MainWindow
         var overlay = new MoveOverlay(bounds, scale, start);
         PanelLook.Set(overlay, Look);
         _moveStart = start; _moveOverlay = overlay;
+        _moveLifted = true;
         overlay.Settled += place => FinishMove(overlay, place);
         overlay.DockChanged += (edge, over) =>
         {
@@ -317,8 +338,11 @@ public partial class MainWindow
             moved.NotchEdge = place.Edge; moved.NotchOffsetX = place.Offset;
             if (place.Anchor is { } anchor) moved.NotchAnchor = anchor;
         }
-        EndMoveMode();
+        // Save the drop first: ApplySettings lays the island out at its new place while the move still holds the
+        // window rule off. EndMoveMode then ends the move and locates from that place with the rule applied, so the
+        // drop site decides the rule, not the position the pointer passed through on the way (SettleMoveRules).
         _app.UpdateSettingsFor(Profile, moved);
+        EndMoveMode();
         // A capsule dropped by the bottom or back at the top docks with another edge: the island comes in there once laid out
         // (FadeInOnNewEdge); otherwise it shows at once under the fading overlay.
         if (!_edgeArriving && !_edgeClearing) SetImmediate(HoverZone, OpacityProperty, 1d);
