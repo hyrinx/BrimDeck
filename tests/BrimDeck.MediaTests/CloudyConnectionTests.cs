@@ -287,7 +287,7 @@ internal static class CloudyConnectionTests
         private volatile string _id = Song.ToString(), _source = "netease", _accountSource = "netease", _user = "001";
         private volatile string _name = "Fixture";
         private volatile string? _episode;
-        private volatile bool _switchAccount, _omitLikeOnReconnect;
+        private volatile bool _switchAccount, _staleAccountOnce, _omitLikeOnReconnect;
         private volatile bool _liked, _skipOnLike, _dropReply;
         private volatile bool _canLike = true;
         private volatile string _mode = "order";
@@ -359,6 +359,13 @@ internal static class CloudyConnectionTests
                         return new { error = "stale_target: another track" };
                     return new { state = State(includeLyrics: true) };
                 case "set_liked":
+                    if (protocol == 5)
+                    {
+                        bool expected = request.TryGetProperty("user_ref", out var userRef) && userRef.ValueKind == JsonValueKind.Object &&
+                            userRef.GetProperty("source").GetString() == _accountSource && userRef.GetProperty("id").GetString() == _user;
+                        if (_staleAccountOnce) { _staleAccountOnce = false; return new { error = "stale_account: signed-in account changed" }; }
+                        if (!expected) return new { error = "set_liked was not prepared for the signed-in account" };
+                    }
                     Interlocked.Increment(ref _likes);
                     if (_skipOnLike) { _skipOnLike = false; _id = (Song + 1).ToString(); }
                     var id = request.GetProperty("id");
@@ -703,6 +710,9 @@ internal static class CloudyConnectionTests
             string second = connection.Snapshot!.SongId!;
             check("Episodes sharing the same audio reject each other's clicks",
                 first != second && await connection.SetLikedAsync(first, false) == DesktopCommandResult.Unavailable && _likes == writes + 1);
+            _staleAccountOnce = true;
+            check("Cloudy's stale_account refusal leaves the heart unchanged when the account switched before execution",
+                await connection.SetLikedAsync(second, false) == DesktopCommandResult.Unavailable && _likes == writes + 1 && _liked);
             _switchAccount = true;
             check("A like reply from another user_ref cannot confirm the original account's change",
                 await connection.SetLikedAsync(second, false) == DesktopCommandResult.Uncertain && _likes == writes + 2);

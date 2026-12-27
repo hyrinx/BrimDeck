@@ -463,6 +463,7 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
                 request = new
                 {
                     action = "set_liked", track.Source, track.Id, enabled = liked,
+                    user_ref = current.State.UserRef,
                     args = string.IsNullOrEmpty(track.EpisodeId) ? null : new { track.EpisodeId }
                 };
             else if (long.TryParse(track.Id, out long id) && id > 0)
