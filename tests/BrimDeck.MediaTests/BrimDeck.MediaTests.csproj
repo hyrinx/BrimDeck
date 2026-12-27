@@ -14,6 +14,7 @@
     <Compile Include="..\..\src\BrimDeck\Native\CloudyControls.cs" Link="CloudyControls.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\CloudyWindowControls.cs" Link="CloudyWindowControls.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\CloudyMediaConnection.cs" Link="CloudyMediaConnection.cs" />
+    <Compile Include="..\..\src\BrimDeck\Native\CloudyCovers.cs" Link="CloudyCovers.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\CloudyLyrics.cs" Link="CloudyLyrics.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NeteaseSource.cs" Link="NeteaseSource.cs" />
     <Compile Include="..\..\src\BrimDeck\Native\NeteaseInstall.cs" Link="NeteaseInstall.cs" />

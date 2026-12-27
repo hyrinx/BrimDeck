@@ -86,7 +86,6 @@ internal sealed class MediaSessions : IDisposable
         public DateTimeOffset UsedAt { get; set; } = usedAt;
     }
     private readonly Dictionary<string, QueueCoverEntry> _queueCovers = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _queueCoverGate = new(3, 3);
     private const int QueueCoverCapacity = 160;
     private static readonly TimeSpan QueueCoverRetry = TimeSpan.FromSeconds(30);
     // Downloaded artwork of recent songs, so switching back to one shows its cover at once.
@@ -635,27 +634,28 @@ internal sealed class MediaSessions : IDisposable
         if (stillCurrent) Schedule();
     }
 
-    // A queue row's cover for Cloudy's popup. Cloudy's queue carries identities and labels but no artwork URLs, so
-    // NetEase rows ask the same public song-detail service the current song uses and decode a small copy for the row.
-    // Successful images are kept, failures cool down before a retry, and the bounded cache evicts the least recently
-    // used entry; a failed row keeps its music-note placeholder without affecting playback.
+    // A queue row's cover for Cloudy's popup. Cloudy resolves the source's picture, fills the requested size and
+    // reads it from its own artwork cache (downloading only on a miss). BrimDeck decodes the returned bytes to a
+    // small bitmap and keeps it for this process. Successful images are kept, failures cool down before a retry, and
+    // the bounded cache evicts the least recently used entry; a failed row keeps its music-note placeholder.
     public Task<BitmapSource?> QueueCoverAsync(MediaQueueItem item)
     {
-        if (_disposed || item.Source != "netease" || string.IsNullOrWhiteSpace(item.Id)) return Task.FromResult<BitmapSource?>(null);
+        if (_disposed || string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Id)) return Task.FromResult<BitmapSource?>(null);
+        string key = $"{item.Source}\n{item.Id}\n{item.EpisodeId}";
         var now = DateTimeOffset.UtcNow;
         lock (_queueCovers)
         {
             if (_disposed) return Task.FromResult<BitmapSource?>(null);
-            if (_queueCovers.TryGetValue(item.Id, out var cached))
+            if (_queueCovers.TryGetValue(key, out var cached))
             {
                 cached.UsedAt = now;
                 if (!cached.Task.IsCompleted) return cached.Task;
                 bool success = cached.Task.Status == TaskStatus.RanToCompletion && cached.Task.Result is not null;
                 if (success || now < cached.RetryAt) return cached.Task;
-                _queueCovers.Remove(item.Id);
+                _queueCovers.Remove(key);
             }
-            var entry = new QueueCoverEntry(ReadQueueCoverAsync(item.Id), now + QueueCoverRetry, now);
-            _queueCovers[item.Id] = entry;
+            var entry = new QueueCoverEntry(ReadQueueCoverAsync(item), now + QueueCoverRetry, now);
+            _queueCovers[key] = entry;
             if (_queueCovers.Count > QueueCoverCapacity)
             {
                 string? oldest = null; var used = DateTimeOffset.MaxValue;
@@ -666,35 +666,16 @@ internal sealed class MediaSessions : IDisposable
             return entry.Task;
         }
     }
-    private async Task<BitmapSource?> ReadQueueCoverAsync(string id)
+    private async Task<BitmapSource?> ReadQueueCoverAsync(MediaQueueItem item)
     {
-        await _queueCoverGate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (_disposed) return null;
-            var details = await _songDetails.GetAsync(id).ConfigureAwait(false);
-            if (details?.CoverUrl is not { Length: > 0 } address || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
-                uri.Scheme is not ("https" or "http")) return null;
-            if (Resizable(uri)) uri = new Uri(uri.AbsoluteUri + $"?param={QueueCoverPixels}y{QueueCoverPixels}");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            using var response = await _coverHttp.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength > 4_000_000) return null;
-            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-            using var buffer = new MemoryStream();
-            var bytes = new byte[16_384]; int length;
-            while ((length = await stream.ReadAsync(bytes, timeout.Token).ConfigureAwait(false)) > 0)
-            {
-                if (buffer.Length + length > 4_000_000) return null;
-                buffer.Write(bytes, 0, length);
-            }
-            if (buffer.Length == 0 || _disposed) return null;
-            var downloaded = buffer.ToArray();
-            return await Task.Run(() => DecodeCover(downloaded, QueueCoverPixels), timeout.Token).ConfigureAwait(false);
+            var bytes = await Cloudy.GetQueueCoverAsync(item, QueueCoverPixels).ConfigureAwait(false);
+            if (_disposed || bytes is not { Length: > 0 and <= 4_000_000 }) return null;
+            return await Task.Run(() => DecodeCover(bytes, QueueCoverPixels)).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or InvalidOperationException or ObjectDisposedException)
-        { return null; }
-        finally { _queueCoverGate.Release(); }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or ObjectDisposedException) { return null; }
     }
 
     // Decodes cached or inline artwork off the UI thread, falling back to URL download if decoding fails.

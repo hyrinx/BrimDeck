@@ -29,6 +29,7 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
     private readonly Func<int, CloudyWindowControls.Window, bool, CloudyControls> _controls = readControls ?? CloudyWindowControls.Read;
     private readonly string _path = socketPath ?? Path.Combine(Path.GetTempPath(), "cloudy-automation.sock");
     private readonly SemaphoreSlim _access = new(1);
+    private readonly SemaphoreSlim _coverSlots = new(3, 3);
     private readonly object _lifetime = new();
     private CancellationTokenSource? _enabled;
     private volatile Reading? _reading;
@@ -50,7 +51,7 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
         QueueEntry[]? Queue, int QueueCount);
     private sealed record AppAction(string Name, string[]? Sources);
     private sealed record AppInfo(int Pid, AppAction[]? Actions);
-    private sealed record Reply(int Protocol, AppInfo? App, State? State, string? Error);
+    private sealed record Reply(int Protocol, AppInfo? App, State? State, string? Error, byte[]? Cover = null);
     // A read that met a song change between the state and the controls read for it: the last reading stays.
     private readonly record struct Result(Reading? Reading, bool Settled);
     private sealed class UnsupportedException(int protocol) : Exception { public int Protocol { get; } = protocol; }
@@ -169,6 +170,7 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
         public bool CanSetLiked => _setLiked != null;
         public bool CanSetMode { get; private set; }
         public bool CanGetLyrics { get; private set; }
+        public bool CanGetCover { get; private set; }
         public bool CanPlayQueueItem { get; private set; }
         public (LyricsTarget Target, PlayerLyrics Reader)? Lyrics { get; set; }
 
@@ -195,6 +197,7 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
             _setLiked = app.Actions?.FirstOrDefault(action => action?.Name == "set_liked");
             CanSetMode = app.Actions?.Any(action => action?.Name == "set_play_mode") == true;
             CanGetLyrics = UsesSourceIds && app.Actions?.Any(action => action?.Name == "get_lyrics") == true;
+            CanGetCover = UsesSourceIds && app.Actions?.Any(action => action?.Name == "get_cover") == true;
             CanPlayQueueItem = UsesSourceIds && app.Actions?.Any(action => action?.Name == "play_queue_item") == true;
             return hello.State;
         }

@@ -235,7 +235,14 @@ internal static class CloudyConnectionTests
         {
             while (!stop.IsCancellationRequested)
             {
-                using var peer = await server.AcceptAsync(stop.Token);
+                var peer = await server.AcceptAsync(stop.Token);
+                _ = Handle(peer);
+            }
+        }
+        async Task Handle(Socket peer)
+        {
+            using (peer)
+            {
                 Interlocked.Increment(ref connections);
                 using var stream = new NetworkStream(peer);
                 using var reader = new StreamReader(stream);
@@ -267,7 +274,7 @@ internal static class CloudyConnectionTests
                         await writer.WriteLineAsync(JsonSerializer.Serialize(reply));
                     }
                 }
-                catch (IOException) { }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
             }
         }
     }
@@ -286,8 +293,9 @@ internal static class CloudyConnectionTests
         private volatile string _mode = "order";
         private int _likes, _modes, _hellos;
         private volatile QueueItem[] _queue = InitialQueue();
-        private int _queueRequests;
+        private int _queueRequests, _covers;
         private volatile bool _dropQueueReply;
+        private static readonly byte[] CoverBytes = [0xFF, 0xD8, 0x10, 0x20, 0xFF, 0xD9];
         private sealed record Info(string Status, ulong Revision, long Offset = 0);
         private volatile bool _advertiseLyrics, _rejectOnce;
         public volatile bool StallLyrics;
@@ -331,7 +339,7 @@ internal static class CloudyConnectionTests
                         return new { protocol, error = "Cloudy automation 5 requires cloudy-dev-mcp 5" };
                     Interlocked.Increment(ref _hellos);
                     var actions = new List<object> { new { name = "set_play_mode" } };
-                    if (protocol == 5) actions.Add(new { name = "play_queue_item" });
+                    if (protocol == 5) { actions.Add(new { name = "play_queue_item" }); actions.Add(new { name = "get_cover" }); }
                     if (_advertiseLyrics) actions.Add(new { name = "get_lyrics" });
                     if (!_omitLikeOnReconnect) actions.Add(protocol == 5
                         ? new { name = "set_liked", sources = new[] { _accountSource } }
@@ -376,6 +384,16 @@ internal static class CloudyConnectionTests
                     _id = chosen.Id; _source = chosen.Source; _episode = chosen.EpisodeId; _name = chosen.Name;
                     if (_dropQueueReply) { _dropQueueReply = false; throw new IOException(); }
                     break;
+                case "get_cover":
+                    Interlocked.Increment(ref _covers);
+                    var source = request.GetProperty("source").GetString();
+                    var trackId = request.GetProperty("id").GetString();
+                    var coverArgs = request.GetProperty("args");
+                    string? coverEpisode = coverArgs.TryGetProperty("episode_id", out var episodeValue) ? episodeValue.GetString() : null;
+                    bool currentCover = _queue.Any(entry => entry.Source == source && entry.Id == trackId && entry.EpisodeId == coverEpisode);
+                    if (protocol != 5 || !currentCover || coverArgs.GetProperty("size").GetInt32() != 96)
+                        return new { error = "get_cover: stale target or unsupported size" };
+                    return new { cover = CoverBytes };
                 default:
                     throw new InvalidOperationException("Unexpected Cloudy request.");
             }
@@ -394,6 +412,12 @@ internal static class CloudyConnectionTests
                 second is { Index: 1, Source: "netease", Id: "001:a/b%", EpisodeId: "ep:01/2", Title: "Episode one", Artist: "Host B", Current: false, Local: false, Duration.TotalSeconds: 61 } &&
                 third is { Index: 2, Source: "local", Id: "track-3", Title: "Local recording", Artist: "", Current: false, Local: true } && third.Duration == TimeSpan.Zero);
             if (listed is null) return;
+
+            int covers = Volatile.Read(ref _covers), hellosBeforeCover = Volatile.Read(ref _hellos);
+            var artwork = await connection.GetQueueCoverAsync(listed.Items[1], 96);
+            check("get_cover returns Cloudy's image bytes by the exact source, opaque ID, episode and size without changing playback",
+                artwork is not null && artwork.SequenceEqual(CoverBytes) && Volatile.Read(ref _covers) == covers + 1 &&
+                Volatile.Read(ref _hellos) > hellosBeforeCover && _id == listed.Items[0].Id);
 
             var original = _queue;
             int requests = Volatile.Read(ref _queueRequests);
