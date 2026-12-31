@@ -144,6 +144,33 @@ public sealed partial class EqualizerSignal
         else Resample(_published.AsSpan(0, _publishedBars), levels[..count]);
     }
 
+    // Cloudy's spectrum (audio_levels): 24 bands spaced evenly in pitch from 40 Hz to 14 kHz, 0 to 1. Lays them over the bars
+    // as this page's spectrum has them (low left, equal shares of the log axis up to the top), interpolating in log pitch;
+    // a bar above 14 kHz holds the top band.
+    public const int CloudyBands = 24;
+    public const double CloudyLowHz = 40, CloudyHighHz = 14000;
+    public static void MapBands(ReadOnlySpan<float> bands, Span<double> levels, double topHz = HighHz)
+    {
+        if (levels.Length == 0) return;
+        if (bands.Length == 0) { levels.Clear(); return; }
+        double low = Math.Log(CloudyLowHz), span = Math.Log(CloudyHighHz) - low, top = Math.Max(topHz, CloudyLowHz) / CloudyLowHz;
+        for (int i = 0; i < levels.Length; i++)
+        {
+            // The source bands this bar's pitch range touches; the loudest of them (a tone inside a wide bar must show).
+            double from = (Math.Log(Math.Pow(top, i / (double)levels.Length)) / span) * bands.Length;
+            double to = (Math.Log(Math.Pow(top, (i + 1d) / levels.Length)) / span) * bands.Length;
+            double best = 0;
+            for (int band = Math.Max(0, (int)from); band < bands.Length && band < to; band++)
+            {
+                double overlap = Math.Min(to, band + 1) - Math.Max(from, band);
+                if (overlap <= 0) continue;
+                double value = bands[band];
+                if (double.IsFinite(value)) best = Math.Max(best, Math.Clamp(value, 0, 1) * Math.Min(1, overlap));
+            }
+            levels[i] = best;
+        }
+    }
+
     // The levels of from stretched or squeezed along the pitch axis to fill to.
     public static void Resample(ReadOnlySpan<double> from, Span<double> to)
     {

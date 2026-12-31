@@ -84,5 +84,16 @@ internal static class EqualizerModeTests
         stalled.Fill(last.Levels, last.Time + 1, EqualizerMode.Spectrum);
         check("Spectrum: resizing keeps live signal, stays silent after quiet, and clears on stalled capture",
             resized.Max() > 0 && afterSilence.All(level => level == 0) && last.Levels.All(level => level == 0));
+
+        // Cloudy's 24 log-spaced bands map onto a different bar count with low on the left and high on the right.
+        var cloudyBands = new float[EqualizerSignal.CloudyBands];
+        cloudyBands[6] = 1; cloudyBands[18] = 1;
+        var mapped = new double[8];
+        EqualizerSignal.MapBands(cloudyBands, mapped, 16000);
+        var emptyMapped = new double[5];
+        EqualizerSignal.MapBands(new float[EqualizerSignal.CloudyBands], emptyMapped, 16000);
+        check("Spectrum: Cloudy bands light the matching bars and stay silent without sound",
+            mapped.Max() > .5 && Array.IndexOf(mapped, mapped.Max()) < 4 && mapped.Skip(4).Max() > .2
+            && mapped.All(level => level is >= 0 and <= 1) && emptyMapped.All(level => level == 0));
     }
 }

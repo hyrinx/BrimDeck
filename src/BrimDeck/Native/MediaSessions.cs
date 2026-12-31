@@ -1061,14 +1061,33 @@ internal sealed class MediaSessions : IDisposable
     public TimeSpan MeterLinger { set => _meter.Linger = value; }
     // The bars' levels from the player's captured audio, flowing along the bars or as the spectrum, one band for each of the levels.Length bars; false when only the peak meter is available.
     public bool FlowLevels(Span<double> levels, EqualizerMode mode) => _meter.TryFill(levels, mode);
+    // Cloudy's own spectrum while it plays in exclusive mode: the system cannot capture what an exclusive stream plays, so
+    // the bars read the levels Cloudy measures from the song itself. False for every other player, other output modes, or
+    // a Cloudy without audio_levels (the capture and peak meter paths then apply as before).
+    public bool CloudyLevels(Span<double> levels, out float strength)
+    {
+        strength = 0;
+        if (Current is not { State: MediaState.Playing } current || !_routes.TryGetValue(current.Id, out var route)
+            || route.Connection is not CloudyMediaConnection { ExclusiveOutput: true } cloudy || !cloudy.TryLevels(out var bands)) return false;
+        EqualizerSignal.MapBands(bands, levels, EqualizerSignal.TopHz(44100));
+        double sum = 0;
+        foreach (var band in bands) sum += Math.Clamp(band, 0f, 1f);
+        strength = (float)Math.Clamp(sum / Math.Max(1, bands.Length), 0, 1);
+        return true;
+    }
     // Bars shown at all times are chosen (DeckSettings.EqualizerAlwaysShown): they are to move with whatever sounds, so the
     // whole system's sound stands in for a playing player whose own sound is not found.
     public bool SystemStandIn { set { if (_standIn == value) return; _standIn = value; UpdateMeter(); } }
     private bool _standIn;
     // The playing player's sound while its bars are seen; otherwise the whole system's, while bars shown at all times ask for it.
+    private CloudyMediaConnection? _levelsConnection;
     private void UpdateMeter()
     {
         bool player = _visible && Current?.State == MediaState.Playing;
+        var cloudy = Current is not null && _routes.TryGetValue(Current.Id, out var route) ? route.Connection as CloudyMediaConnection : null;
+        if (_levelsConnection is not null && !ReferenceEquals(_levelsConnection, cloudy)) _levelsConnection.LevelsWanted = false;
+        if (cloudy is not null) cloudy.LevelsWanted = player && cloudy.ExclusiveOutput;
+        _levelsConnection = cloudy;
         _meter.SetSource(CurrentOwner, player, !player && _systemVisible, _standIn);
     }
 

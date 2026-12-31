@@ -3109,12 +3109,17 @@ public partial class MainWindow
         // along them or one frequency band for each bar, as the equalizer setting chooses; the session peak is the fallback.
         var shown = _expanded ? IsMusicPage ? _musicEqualizer : null : _compactEqualizer;
         var bandLevels = shown is null ? default : _flowLevels.AsSpan(0, Math.Clamp(shown.Bars, 1, _flowLevels.Length));
-        bool flowing = levels && shown is not null && _media?.FlowLevels(bandLevels, Settings.EqualizerMode) == true;
+        // In exclusive mode Cloudy's own spectrum drives the bars; Flow uses its loudness through the peak path below.
+        float cloudyPeak = 0;
+        bool cloudyLevels = levels && shown is not null && _media?.CloudyLevels(bandLevels, out cloudyPeak) == true;
+        if (cloudyLevels) peak = cloudyPeak;
+        bool flowing = levels && shown is not null && !cloudyLevels && _media?.FlowLevels(bandLevels, Settings.EqualizerMode) == true;
+        bool bandShown = flowing || cloudyLevels && Settings.EqualizerMode == EqualizerMode.Spectrum;
 #if MEM_BENCH
         if ((MemBench.Hold & 1) == 0)
 #endif
-        if (_expanded && IsMusicPage) { if (_musicFrames && playing) _pageFrameTick = Environment.TickCount64; if (flowing) _musicEqualizer?.Show(bandLevels, playing); else _musicEqualizer?.Tick(peak, playing, seconds); }
-        if (!_expanded) { if (flowing) _compactEqualizer?.Show(bandLevels, compactPlaying); else _compactEqualizer?.Tick(peak, compactPlaying, seconds); }
+        if (_expanded && IsMusicPage) { if (_musicFrames && playing) _pageFrameTick = Environment.TickCount64; if (bandShown) _musicEqualizer?.Show(bandLevels, playing); else _musicEqualizer?.Tick(peak, playing, seconds); }
+        if (!_expanded) { if (bandShown) _compactEqualizer?.Show(bandLevels, compactPlaying); else _compactEqualizer?.Tick(peak, compactPlaying, seconds); }
         if (systemVisible && !MusicAudioActive && _media?.AudioIdle == true && _compactEqualizer is { IsAtRest: true }) { StopMusicTicks(); return; }
 #if MEM_BENCH
         if (_expanded && (MemBench.Hold & 4) != 0) return;

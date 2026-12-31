@@ -41,16 +41,18 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? _wokenFor;
     private sealed record Reading(int Pid, State State, CloudyControls? Controls, DesktopMediaSnapshot Track, MediaQueue? Queue);
+    private sealed record LevelsReading(float[] Bands, double At);
     private sealed record Track(string Id, string Name, string? Artist, long DurationMs, bool Local, string? Source, string? EpisodeId);
     private sealed record QueueEntry(string? Source, string? Id, string? EpisodeId, string? Name, string? Artist, long DurationMs, bool Local);
     private sealed record UserRef(string Source, string Id);
+    private sealed record OutputFormat(int Rate, int Bits, bool Float, int Channels, bool Exclusive, string? Shared);
     private sealed record State(Track? Track, bool SignedIn, long UserId, UserRef? UserRef, bool Playing,
         long PositionMs, long DurationMs, bool NowPlaying, CloudyWindowControls.Window[]? Windows,
         bool CanLike, bool Liked, string? PlayMode, JsonElement LyricsInfo, JsonElement Lyrics,
-        QueueEntry[]? Queue, int QueueCount);
+        QueueEntry[]? Queue, int QueueCount, OutputFormat? Output = null);
     private sealed record AppAction(string Name);
     private sealed record AppInfo(int Pid, AppAction[]? Actions);
-    private sealed record Reply(int Protocol, AppInfo? App, State? State, string? Error);
+    private sealed record Reply(int Protocol, AppInfo? App, State? State, float[]? Levels, string? Error);
     // A read that met a song change between the state and the controls read for it: the last reading stays.
     private readonly record struct Result(Reading? Reading, bool Settled);
     private sealed class UnsupportedException(int protocol) : Exception { public int Protocol { get; } = protocol; }
@@ -63,6 +65,31 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
     public event Action? Changed;
     public DesktopMediaSnapshot? Snapshot => _reading?.Track;
     public MediaQueue? Queue => _reading?.Queue;
+    // Cloudy has the output device to itself: the system cannot capture its sound (process loopback and session peaks hear
+    // nothing), so the bars read Cloudy's own spectrum (Levels) instead while it plays.
+    public bool ExclusiveOutput => _reading?.State.Output?.Exclusive == true;
+    public bool LevelsWanted
+    {
+        get => Volatile.Read(ref _levelsWanted);
+        set
+        {
+            if (Volatile.Read(ref _levelsWanted) == value) return;
+            Volatile.Write(ref _levelsWanted, value);
+            if (value) Wake();
+        }
+    }
+    private bool _levelsWanted, _levelsUnsupported;
+    private LevelsReading? _levels;
+    private static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+    // The bands of what Cloudy plays now (24, low to high, 0 to 1), null while paused, stale, or on a Cloudy without audio_levels.
+    public bool TryLevels(out float[] bands)
+    {
+        var reading = Volatile.Read(ref _levels);
+        bands = [];
+        if (reading is null || Now - reading.At > .4) return false;
+        bands = reading.Bands;
+        return true;
+    }
     public int? ProcessId => _reading?.Pid;
     // A Cloudy process that runs while its socket cannot be used, so that its system session can still be told as Cloudy's.
     public int? RunningPid => _reading?.Pid ?? (_runningPid > 0 ? _runningPid : null);
@@ -142,7 +169,9 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
                 {
                     _enabled = new();
                     var token = _enabled.Token;
+                    _levelsUnsupported = false;
                     _ = Task.Run(() => PollAsync(token));
+                    _ = Task.Run(() => PollLevelsAsync(token));
                 }
                 else
                 {
@@ -151,6 +180,7 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
                     _reading = null;
                     _error = null;
                     _runningPid = 0;
+                    _levelsWanted = false; _levelsUnsupported = false;
                 }
             }
             Changed?.Invoke();
@@ -325,7 +355,8 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
             // playing one that moved on with the clock, is not a change: the panel counts the position on by itself.
             if (old != null && value != null && old.Pid == value.Pid && Unmoved(old.Track, value.Track))
                 value = value with { Track = old.Track };
-            changed = old?.Pid != value?.Pid || old?.Track != value?.Track;
+            changed = old?.Pid != value?.Pid || old?.Track != value?.Track
+                || old?.State.Output?.Exclusive != value?.State.Output?.Exclusive;
             _reading = value;
         }
         if (changed) Changed?.Invoke();
@@ -592,6 +623,60 @@ internal sealed partial class CloudyMediaConnection(string? socketPath = null,
         }
         finally { if (entered) _access.Release(); }
         return dispatched ? DesktopCommandResult.Uncertain : DesktopCommandResult.Unavailable;
+    }
+
+    // Reads Cloudy's own spectrum while the bars need it in exclusive mode (LevelsWanted). A connection of its own keeps
+    // the state poll and commands untouched; an older Cloudy without the action is remembered until full control restarts.
+    private async Task PollLevelsAsync(CancellationToken token)
+    {
+        Wire? wire = null;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                bool active = Volatile.Read(ref _levelsWanted) && !_levelsUnsupported && _reading?.State.Playing == true;
+                if (!active)
+                {
+                    wire?.Dispose(); wire = null;
+                    Volatile.Write(ref _levels, null);
+                    await Task.Delay(40, token).ConfigureAwait(false);
+                    continue;
+                }
+                try
+                {
+                    if (wire is null)
+                    {
+                        var opened = new Wire();
+                        using var helloTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        helloTimeout.CancelAfter(TimeSpan.FromSeconds(1));
+                        await opened.ConnectAsync(_path, helloTimeout.Token).ConfigureAwait(false);
+                        wire = opened;
+                    }
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromMilliseconds(400));
+                    var reply = await wire.RequestAsync(new { action = "audio_levels" }, timeout.Token).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(reply.Error))
+                    {
+                        _levelsUnsupported = true;
+                        Volatile.Write(ref _levels, null);
+                        wire.Dispose(); wire = null;
+                        continue;
+                    }
+                    var bands = reply.Levels;
+                    Volatile.Write(ref _levels, bands is { Length: > 0 } ? new LevelsReading(bands, Now) : null);
+                    await Task.Delay(33, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                catch
+                {
+                    wire?.Dispose(); wire = null;
+                    Volatile.Write(ref _levels, null);
+                    await Task.Delay(300, token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { wire?.Dispose(); Volatile.Write(ref _levels, null); }
     }
 
     public void Dispose() => Enabled = false;
